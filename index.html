@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Recce Cam v1.0</title>
+  <title>Recce Cam v1.2</title>
   <style>
     * { 
       box-sizing: border-box; 
@@ -113,15 +113,21 @@
       padding-bottom: env(safe-area-inset-bottom);
     }
 
-    #note-input {
+    .input-row {
+      display: flex;
       width: 100%;
-      height: 60px;
       background: #000;
+      border-bottom: 2px solid #333;
+    }
+
+    #note-input {
+      flex: 1;
+      height: 60px;
+      background: transparent;
       color: #00FF00;
       border: none;
-      border-bottom: 2px solid #333;
       font-family: monospace;
-      font-size: 1.6rem;
+      font-size: 1.5rem;
       font-weight: bold;
       padding: 0 15px;
       text-transform: uppercase;
@@ -133,6 +139,35 @@
     #note-input::placeholder {
       color: #555;
       font-size: 1.1rem;
+    }
+
+    /* Voice Input Toggle Button */
+    #mic-btn {
+      width: 75px;
+      height: 60px;
+      background: #333;
+      color: #AAA;
+      border: none;
+      border-left: 2px solid #333;
+      font-size: 1.4rem;
+      font-weight: bold;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #mic-btn.active {
+      background: #900;
+      color: #FFF;
+      box-shadow: inset 0 0 10px #F00;
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0% { background: #900; }
+      50% { background: #F00; }
+      100% { background: #900; }
     }
 
     #capture-btn {
@@ -170,7 +205,10 @@
   </div>
 
   <div class="control-panel">
-    <input type="text" id="note-input" placeholder="ENTER NOTE (e.g., R3 OVER CREST)" autocomplete="off" spellcheck="false">
+    <div class="input-row">
+      <input type="text" id="note-input" placeholder="SPEAK OR TYPE NOTE..." autocomplete="off" spellcheck="false">
+      <button id="mic-btn" title="Toggle Voice Dictation">MIC</button>
+    </div>
     <button id="capture-btn">SAVE RECCE SNAP</button>
   </div>
 
@@ -182,10 +220,49 @@
     const resetSeqBtn = document.getElementById('reset-seq-btn');
     const noteInput = document.getElementById('note-input');
     const captureBtn = document.getElementById('capture-btn');
+    const micBtn = document.getElementById('mic-btn');
     const canvas = document.getElementById('snapshot');
     const initBtn = document.getElementById('cam-init-btn');
 
     let currentNoteNumber = 1;
+    let recognition = null;
+    let isListening = false;
+
+    // Rally Pacenote Shorthand Correction Map
+    function cleanRallyDictation(text) {
+      let clean = text.toUpperCase();
+
+      const replacements = [
+        // Homophone Corrections
+        [/\bWRITE\b/g, 'RIGHT'],
+        [/\bRITE\b/g, 'RIGHT'],
+        [/\bWRIGHT\b/g, 'RIGHT'],
+        [/\bLIFT\b/g, 'LEFT'],
+        [/\bTHROUGH\b/g, 'THRU'],
+        [/\bCHRIST\b/g, 'CREST'],
+
+        // Word Numbers to Digits
+        [/\bONE\b/g, '1'],
+        [/\bTWO\b/g, '2'],
+        [/\bTOO\b/g, '2'],
+        [/\bTO\b/g, '2'],
+        [/\bTHREE\b/g, '3'],
+        [/\bFOUR\b/g, '4'],
+        [/\bFOR\b/g, '4'],
+        [/\bFIVE\b/g, '5'],
+        [/\bSIX\b/g, '6'],
+
+        // Compact Corner Shorthand (Optional convert "RIGHT 3" -> "R3")
+        [/\bRIGHT\s+([1-6])\b/g, 'R$1'],
+        [/\bLEFT\s+([1-6])\b/g, 'L$1']
+      ];
+
+      replacements.forEach(([pattern, replaceWith]) => {
+        clean = clean.replace(pattern, replaceWith);
+      });
+
+      return clean;
+    }
 
     function formatNoteNumber(num) {
       return `NOTE #${String(num).padStart(3, '0')}`;
@@ -195,7 +272,6 @@
       noteNumDisplay.textContent = formatNoteNumber(currentNoteNumber);
     }
 
-    // Set sequence starting point
     resetSeqBtn.addEventListener('click', () => {
       const input = prompt("Set Starting Note Number:", currentNoteNumber);
       if (input !== null) {
@@ -209,7 +285,6 @@
       }
     });
 
-    // Camera Init
     async function startCamera() {
       initBtn.textContent = "CONNECTING...";
       
@@ -235,7 +310,54 @@
 
     initBtn.addEventListener('click', startCamera);
 
-    // Save Image with Stamped HUD Overlay
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-GB';
+
+      recognition.onresult = (event) => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        noteInput.value = cleanRallyDictation(transcript);
+      };
+
+      recognition.onerror = (event) => {
+        console.warn('Speech recognition error:', event.error);
+      };
+
+      recognition.onend = () => {
+        if (isListening) {
+          try { recognition.start(); } catch(e) {}
+        }
+      };
+
+      micBtn.addEventListener('click', () => {
+        if (!isListening) {
+          try {
+            recognition.start();
+            isListening = true;
+            micBtn.classList.add('active');
+            micBtn.textContent = "REC";
+          } catch(e) {
+            console.error(e);
+          }
+        } else {
+          isListening = false;
+          recognition.stop();
+          micBtn.classList.remove('active');
+          micBtn.textContent = "MIC";
+        }
+      });
+    } else {
+      micBtn.style.display = "none";
+      noteInput.placeholder = "ENTER NOTE (TYPING ONLY)";
+    }
+
     captureBtn.addEventListener('click', () => {
       if (!video.srcObject) {
         alert("Please enable the camera first!");
@@ -244,7 +366,6 @@
 
       const noteText = noteInput.value.trim().toUpperCase();
 
-      // Visual shutter pulse
       video.style.opacity = "0.2";
       setTimeout(() => video.style.opacity = "1", 100);
 
@@ -252,10 +373,8 @@
       canvas.height = video.videoHeight || 720;
       const ctx = canvas.getContext('2d');
 
-      // 1. Render camera frame
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      // 2. Render HUD Overlay Box
       const noteTag = formatNoteNumber(currentNoteNumber);
       const boxWidth = Math.min(canvas.width * 0.90, 650);
       const boxHeight = noteText ? 120 : 70;
@@ -274,20 +393,17 @@
       ctx.lineWidth = 4;
       ctx.stroke();
 
-      // Header: Note Counter
       ctx.fillStyle = "#FFCC00";
       ctx.font = "bold 44px monospace";
       ctx.textAlign = "center";
       ctx.fillText(noteTag, canvas.width / 2, boxY + 48);
 
-      // Subheader: Pace Note Description
       if (noteText) {
         ctx.fillStyle = "#00FF00";
         ctx.font = "bold 32px monospace";
         ctx.fillText(noteText, canvas.width / 2, boxY + 98);
       }
 
-      // Export JPEG with clean naming scheme (e.g., Recce_NOTE_001.jpg)
       const sanitizedNote = noteText ? `_${noteText.replace(/[^A-Z0-9]/g, '_')}` : '';
       const filename = `Recce_${noteTag.replace(/[^A-Z0-9]/g, '_')}${sanitizedNote}.jpg`;
       
@@ -297,7 +413,6 @@
       link.href = imageURI;
       link.click();
 
-      // Reset text field and auto-increment index
       noteInput.value = "";
       currentNoteNumber++;
       updateDisplay();
