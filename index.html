@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Recce Cam v1.0</title>
+  <style>
+    * { 
+      box-sizing: border-box; 
+      margin: 0; 
+      padding: 0; 
+      user-select: none; 
+      -webkit-user-select: none;
+    }
+    
+    html, body { 
+      background: #000; 
+      color: #FFF; 
+      font-family: monospace; 
+      overflow: hidden; 
+      height: 100dvh; 
+      width: 100vw;
+      display: flex; 
+      flex-direction: column; 
+    }
+    
+    #camera-container { 
+      position: relative; 
+      flex: 1; 
+      width: 100%; 
+      background: #111; 
+      overflow: hidden; 
+      display: flex; 
+      justify-content: center; 
+      align-items: center; 
+      min-height: 0; 
+    }
+    
+    video { 
+      width: 100%; 
+      height: 100%; 
+      object-fit: cover; 
+      position: absolute; 
+      top: 0; 
+      left: 0; 
+    }
+    
+    #cam-init-btn { 
+      position: absolute; 
+      z-index: 20; 
+      color: #fff; 
+      background: #007ACC; 
+      padding: 16px 28px; 
+      border: 2px solid #00D2FF; 
+      font-size: 1.2rem; 
+      font-weight: bold;
+      border-radius: 8px; 
+      cursor: pointer; 
+      text-align: center;
+      box-shadow: 0 0 15px rgba(0,210,255,0.5);
+    }
+
+    /* Top Counter Bar */
+    .counter-bar {
+      position: absolute;
+      top: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.85);
+      border: 2px solid #FFCC00;
+      border-radius: 10px;
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 90%;
+      max-width: 450px;
+      box-shadow: 0 0 12px rgba(0,0,0,0.9);
+    }
+
+    #note-num-display {
+      font-size: 2rem;
+      font-weight: bold;
+      color: #FFCC00;
+      text-shadow: 0 0 8px #FFCC00;
+      letter-spacing: 2px;
+    }
+
+    #reset-seq-btn {
+      background: #333;
+      color: #FFF;
+      border: 1px solid #FFCC00;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-weight: bold;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    #reset-seq-btn:active {
+      background: #FFCC00;
+      color: #000;
+    }
+
+    /* Bottom Controls Area */
+    .control-panel {
+      z-index: 10;
+      background: #111;
+      border-top: 3px solid #333;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    #note-input {
+      width: 100%;
+      height: 60px;
+      background: #000;
+      color: #00FF00;
+      border: none;
+      border-bottom: 2px solid #333;
+      font-family: monospace;
+      font-size: 1.6rem;
+      font-weight: bold;
+      padding: 0 15px;
+      text-transform: uppercase;
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #note-input::placeholder {
+      color: #555;
+      font-size: 1.1rem;
+    }
+
+    #capture-btn {
+      height: 85px; 
+      background: #008800; 
+      color: #fff; 
+      font-size: 1.8rem; 
+      font-weight: bold;
+      border: none; 
+      width: 100%; 
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    
+    #capture-btn:active { 
+      background: #00FF00; 
+      color: #000;
+    }
+    
+    canvas { display: none; }
+  </style>
+</head>
+<body>
+
+  <div id="camera-container">
+    <button id="cam-init-btn">START RECCE CAM</button>
+    <video id="webcam" autoplay playsinline muted></video>
+    
+    <div class="counter-bar">
+      <div id="note-num-display">NOTE #001</div>
+      <button id="reset-seq-btn">SET NUM</button>
+    </div>
+  </div>
+
+  <div class="control-panel">
+    <input type="text" id="note-input" placeholder="ENTER NOTE (e.g., R3 OVER CREST)" autocomplete="off" spellcheck="false">
+    <button id="capture-btn">SAVE RECCE SNAP</button>
+  </div>
+
+  <canvas id="snapshot"></canvas>
+
+  <script>
+    const video = document.getElementById('webcam');
+    const noteNumDisplay = document.getElementById('note-num-display');
+    const resetSeqBtn = document.getElementById('reset-seq-btn');
+    const noteInput = document.getElementById('note-input');
+    const captureBtn = document.getElementById('capture-btn');
+    const canvas = document.getElementById('snapshot');
+    const initBtn = document.getElementById('cam-init-btn');
+
+    let currentNoteNumber = 1;
+
+    function formatNoteNumber(num) {
+      return `NOTE #${String(num).padStart(3, '0')}`;
+    }
+
+    function updateDisplay() {
+      noteNumDisplay.textContent = formatNoteNumber(currentNoteNumber);
+    }
+
+    // Set sequence starting point
+    resetSeqBtn.addEventListener('click', () => {
+      const input = prompt("Set Starting Note Number:", currentNoteNumber);
+      if (input !== null) {
+        const parsed = parseInt(input, 10);
+        if (!isNaN(parsed) && parsed >= 0) {
+          currentNoteNumber = parsed;
+          updateDisplay();
+        } else {
+          alert("Please enter a valid positive number.");
+        }
+      }
+    });
+
+    // Camera Init
+    async function startCamera() {
+      initBtn.textContent = "CONNECTING...";
+      
+      const constraintsOptions = [
+        { video: { facingMode: "environment" }, audio: false },
+        { video: true, audio: false }
+      ];
+
+      for (let constraints of constraintsOptions) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia(constraints);
+          video.srcObject = stream;
+          await video.play();
+          initBtn.style.display = "none";
+          return;
+        } catch (err) {
+          console.warn("Camera fallback triggered...", err);
+        }
+      }
+
+      initBtn.textContent = "CAMERA BLOCKED - CHECK PERMISSIONS";
+    }
+
+    initBtn.addEventListener('click', startCamera);
+
+    // Save Image with Stamped HUD Overlay
+    captureBtn.addEventListener('click', () => {
+      if (!video.srcObject) {
+        alert("Please enable the camera first!");
+        return;
+      }
+
+      const noteText = noteInput.value.trim().toUpperCase();
+
+      // Visual shutter pulse
+      video.style.opacity = "0.2";
+      setTimeout(() => video.style.opacity = "1", 100);
+
+      canvas.width = video.videoWidth || 1280;
+      canvas.height = video.videoHeight || 720;
+      const ctx = canvas.getContext('2d');
+
+      // 1. Render camera frame
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      // 2. Render HUD Overlay Box
+      const noteTag = formatNoteNumber(currentNoteNumber);
+      const boxWidth = Math.min(canvas.width * 0.90, 650);
+      const boxHeight = noteText ? 120 : 70;
+      const boxX = (canvas.width - boxWidth) / 2;
+      const boxY = 30;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 12);
+      } else {
+        ctx.rect(boxX, boxY, boxWidth, boxHeight);
+      }
+      ctx.fill();
+      ctx.strokeStyle = "#FFCC00";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Header: Note Counter
+      ctx.fillStyle = "#FFCC00";
+      ctx.font = "bold 44px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(noteTag, canvas.width / 2, boxY + 48);
+
+      // Subheader: Pace Note Description
+      if (noteText) {
+        ctx.fillStyle = "#00FF00";
+        ctx.font = "bold 32px monospace";
+        ctx.fillText(noteText, canvas.width / 2, boxY + 98);
+      }
+
+      // Export JPEG with clean naming scheme (e.g., Recce_NOTE_001.jpg)
+      const sanitizedNote = noteText ? `_${noteText.replace(/[^A-Z0-9]/g, '_')}` : '';
+      const filename = `Recce_${noteTag.replace(/[^A-Z0-9]/g, '_')}${sanitizedNote}.jpg`;
+      
+      const imageURI = canvas.toDataURL("image/jpeg", 0.92);
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = imageURI;
+      link.click();
+
+      // Reset text field and auto-increment index
+      noteInput.value = "";
+      currentNoteNumber++;
+      updateDisplay();
+    });
+
+    updateDisplay();
+  </script>
+</body>
+</html>
