@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Recce Cam v1.2</title>
+  <title>Recce Cam v1.3</title>
   <style>
     * { 
       box-sizing: border-box; 
@@ -36,13 +36,18 @@
       min-height: 0; 
     }
     
-    video { 
+    video, #preview-img { 
       width: 100%; 
       height: 100%; 
       object-fit: cover; 
       position: absolute; 
       top: 0; 
       left: 0; 
+    }
+
+    #preview-img {
+      display: none;
+      z-index: 2;
     }
     
     #cam-init-btn { 
@@ -66,7 +71,7 @@
       top: 15px;
       left: 50%;
       transform: translateX(-50%);
-      z-index: 5;
+      z-index: 15;
       background: rgba(0, 0, 0, 0.85);
       border: 2px solid #FFCC00;
       border-radius: 10px;
@@ -100,6 +105,28 @@
 
     #reset-seq-btn:active {
       background: #FFCC00;
+      color: #000;
+    }
+
+    /* Retake Button Overlay (Visible only when holding an image) */
+    #retake-btn {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      z-index: 15;
+      background: #900;
+      color: #FFF;
+      border: 2px solid #F00;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: bold;
+      font-size: 1rem;
+      cursor: pointer;
+      display: none;
+      box-shadow: 0 0 10px rgba(255,0,0,0.5);
+    }
+    #retake-btn:active {
+      background: #F00;
       color: #000;
     }
 
@@ -182,8 +209,17 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      transition: background 0.2s;
     }
     
+    #capture-btn.held-mode {
+      background: #0055CC;
+    }
+    #capture-btn.held-mode:active {
+      background: #00D2FF;
+      color: #000;
+    }
+
     #capture-btn:active { 
       background: #00FF00; 
       color: #000;
@@ -197,11 +233,14 @@
   <div id="camera-container">
     <button id="cam-init-btn">START RECCE CAM</button>
     <video id="webcam" autoplay playsinline muted></video>
+    <img id="preview-img" alt="Captured Hold Frame">
     
     <div class="counter-bar">
       <div id="note-num-display">NOTE #001</div>
       <button id="reset-seq-btn">SET NUM</button>
     </div>
+
+    <button id="retake-btn">RETAKE</button>
   </div>
 
   <div class="control-panel">
@@ -209,31 +248,34 @@
       <input type="text" id="note-input" placeholder="SPEAK OR TYPE NOTE..." autocomplete="off" spellcheck="false">
       <button id="mic-btn" title="Toggle Voice Dictation">MIC</button>
     </div>
-    <button id="capture-btn">SAVE RECCE SNAP</button>
+    <button id="capture-btn">CAPTURE HOLD SNAP</button>
   </div>
 
   <canvas id="snapshot"></canvas>
 
   <script>
     const video = document.getElementById('webcam');
+    const previewImg = document.getElementById('preview-img');
     const noteNumDisplay = document.getElementById('note-num-display');
     const resetSeqBtn = document.getElementById('reset-seq-btn');
     const noteInput = document.getElementById('note-input');
     const captureBtn = document.getElementById('capture-btn');
     const micBtn = document.getElementById('mic-btn');
+    const retakeBtn = document.getElementById('retake-btn');
     const canvas = document.getElementById('snapshot');
     const initBtn = document.getElementById('cam-init-btn');
 
     let currentNoteNumber = 1;
     let recognition = null;
     let isListening = false;
+    let isHeldState = false;
+    let heldDataURL = null;
 
     // Rally Pacenote Shorthand Correction Map
     function cleanRallyDictation(text) {
       let clean = text.toUpperCase();
 
       const replacements = [
-        // Homophone Corrections
         [/\bWRITE\b/g, 'RIGHT'],
         [/\bRITE\b/g, 'RIGHT'],
         [/\bWRIGHT\b/g, 'RIGHT'],
@@ -241,7 +283,6 @@
         [/\bTHROUGH\b/g, 'THRU'],
         [/\bCHRIST\b/g, 'CREST'],
 
-        // Word Numbers to Digits
         [/\bONE\b/g, '1'],
         [/\bTWO\b/g, '2'],
         [/\bTOO\b/g, '2'],
@@ -252,7 +293,6 @@
         [/\bFIVE\b/g, '5'],
         [/\bSIX\b/g, '6'],
 
-        // Compact Corner Shorthand (Optional convert "RIGHT 3" -> "R3")
         [/\bRIGHT\s+([1-6])\b/g, 'R$1'],
         [/\bLEFT\s+([1-6])\b/g, 'L$1']
       ];
@@ -358,64 +398,107 @@
       noteInput.placeholder = "ENTER NOTE (TYPING ONLY)";
     }
 
-    captureBtn.addEventListener('click', () => {
+    // Capture & Hold Frame Action
+    function captureHoldFrame() {
       if (!video.srcObject) {
         alert("Please enable the camera first!");
         return;
       }
 
-      const noteText = noteInput.value.trim().toUpperCase();
-
-      video.style.opacity = "0.2";
-      setTimeout(() => video.style.opacity = "1", 100);
-
       canvas.width = video.videoWidth || 1280;
       canvas.height = video.videoHeight || 720;
       const ctx = canvas.getContext('2d');
-
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      const noteTag = formatNoteNumber(currentNoteNumber);
-      const boxWidth = Math.min(canvas.width * 0.90, 650);
-      const boxHeight = noteText ? 120 : 70;
-      const boxX = (canvas.width - boxWidth) / 2;
-      const boxY = 30;
+      heldDataURL = canvas.toDataURL("image/jpeg", 0.92);
+      previewImg.src = heldDataURL;
+      previewImg.style.display = "block";
+      video.style.display = "none";
 
-      ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
-      ctx.beginPath();
-      if (ctx.roundRect) {
-        ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 12);
-      } else {
-        ctx.rect(boxX, boxY, boxWidth, boxHeight);
-      }
-      ctx.fill();
-      ctx.strokeStyle = "#FFCC00";
-      ctx.lineWidth = 4;
-      ctx.stroke();
+      isHeldState = true;
+      captureBtn.textContent = "SAVE & NEXT NOTE";
+      captureBtn.classList.add("held-mode");
+      retakeBtn.style.display = "block";
+      noteInput.focus();
+    }
 
-      ctx.fillStyle = "#FFCC00";
-      ctx.font = "bold 44px monospace";
-      ctx.textAlign = "center";
-      ctx.fillText(noteTag, canvas.width / 2, boxY + 48);
-
-      if (noteText) {
-        ctx.fillStyle = "#00FF00";
-        ctx.font = "bold 32px monospace";
-        ctx.fillText(noteText, canvas.width / 2, boxY + 98);
-      }
-
-      const sanitizedNote = noteText ? `_${noteText.replace(/[^A-Z0-9]/g, '_')}` : '';
-      const filename = `Recce_${noteTag.replace(/[^A-Z0-9]/g, '_')}${sanitizedNote}.jpg`;
-      
-      const imageURI = canvas.toDataURL("image/jpeg", 0.92);
-      const link = document.createElement('a');
-      link.download = filename;
-      link.href = imageURI;
-      link.click();
-
+    // Reset back to live view without saving
+    function retakeFrame() {
+      previewImg.style.display = "none";
+      video.style.display = "block";
+      isHeldState = false;
+      captureBtn.textContent = "CAPTURE HOLD SNAP";
+      captureBtn.classList.remove("held-mode");
+      retakeBtn.style.display = "none";
       noteInput.value = "";
-      currentNoteNumber++;
-      updateDisplay();
+    }
+
+    retakeBtn.addEventListener('click', retakeFrame);
+
+    // Final Save Action (Burns note onto held frame & downloads)
+    function saveHeldNote() {
+      const noteText = noteInput.value.trim().toUpperCase();
+
+      const img = new Image();
+      img.onload = () => {
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+
+        ctx.drawImage(img, 0, 0);
+
+        const noteTag = formatNoteNumber(currentNoteNumber);
+        const boxWidth = Math.min(canvas.width * 0.90, 650);
+        const boxHeight = noteText ? 120 : 70;
+        const boxX = (canvas.width - boxWidth) / 2;
+        const boxY = 30;
+
+        ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(boxX, boxY, boxWidth, boxHeight, 12);
+        } else {
+          ctx.rect(boxX, boxY, boxWidth, boxHeight);
+        }
+        ctx.fill();
+        ctx.strokeStyle = "#FFCC00";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        ctx.fillStyle = "#FFCC00";
+        ctx.font = "bold 44px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(noteTag, canvas.width / 2, boxY + 48);
+
+        if (noteText) {
+          ctx.fillStyle = "#00FF00";
+          ctx.font = "bold 32px monospace";
+          ctx.fillText(noteText, canvas.width / 2, boxY + 98);
+        }
+
+        const sanitizedNote = noteText ? `_${noteText.replace(/[^A-Z0-9]/g, '_')}` : '';
+        const filename = `Recce_${noteTag.replace(/[^A-Z0-9]/g, '_')}${sanitizedNote}.jpg`;
+        
+        const imageURI = canvas.toDataURL("image/jpeg", 0.92);
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = imageURI;
+        link.click();
+
+        noteInput.value = "";
+        currentNoteNumber++;
+        updateDisplay();
+        retakeFrame();
+      };
+      img.src = heldDataURL;
+    }
+
+    captureBtn.addEventListener('click', () => {
+      if (!isHeldState) {
+        captureHoldFrame();
+      } else {
+        saveHeldNote();
+      }
     });
 
     updateDisplay();
